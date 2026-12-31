@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { planPicture, writeAddress } from './media.mjs';
+import { planPicture, writeAddresses } from './media.mjs';
 
 const url = 'https://media.craft.wiki/photocraft/layers-aaaaaaaaaaaa.webp';
 const old = 'https://media.craft.wiki/photocraft/layers-bbbbbbbbbbbb.png';
@@ -9,7 +9,7 @@ const page = 'apps/photocraft/a.md';
 const run = (text, file = 'Layers.webp', { folder = 'photocraft', replace = false } = {}) => {
   const pages = new Map([[page, text]]);
   const plan = planPicture(pages, { folder, file }, replace);
-  if (!plan.skip) writeAddress(pages, { folder, file, url, ...plan });
+  if (!plan.skip) writeAddresses(pages, [{ folder, file, url, ...plan }]);
   return { ...plan, text: pages.get(page) };
 };
 const base = '/assets/uploads/photocraft/';
@@ -58,6 +58,12 @@ test('an uploaded address changes only with --replace, and only when the name st
   assert.match(run(`![x](${old}) ![y](${other})`, undefined, again).skip, /several pictures/);
   assert.match(run('![x](https://media.craft.wiki/photocraft/layers-panel-bbbbbbbbbbbb.webp)', undefined, again).skip, /no page/);
   assert.match(run(`![x](${old}) <img src="${base}Layers.webp?v=2">`, undefined, again).skip, /form this command/);
+});
+
+test('a new picture with the content of an earlier one keeps its address when that one is replaced', () => {
+  const pages = new Map([[page, `![a](${old}) ![b](${base}Layers.png)`]]);
+  writeAddresses(pages, [{ folder: 'photocraft', file: 'Layers.png', url: old }, { folder: 'photocraft', file: 'layers.png', url, earlier: old }]);
+  assert.equal(pages.get(page), `![a](${url}) ![b](${old})`);
 });
 
 test('a picture outside the app folders belongs to the one app whose pages show it', () => {

@@ -59,7 +59,7 @@ const loose = (text) =>
     .replace(/%([2-7][0-9a-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replaceAll('\\', '');
 
-const mentions = (texts, picture) => texts.some((text) => text.includes(pathOf(picture)));
+const mentions = (texts, picture) => texts.some((text) => text.includes(pathOf(picture).slice(1)));
 
 const addresses = (text, app, file) =>
   text.match(new RegExp(`https://media\\.craft\\.wiki/${escape(app)}/${pictureName(file)}-[0-9a-f]{12}\\.(?:webp|png|jpg|avif)`, 'g')) ?? [];
@@ -69,7 +69,7 @@ const addresses = (text, app, file) =>
 // where the editor puts pictures from people who cannot upload. Returns { skip } with the reason when the
 // picture has to stay.
 export function planPicture(pages, { folder, file }, replace = false) {
-  if (!plainName.test(file)) return { skip: 'only WebP, PNG, JPEG and AVIF pictures named with the letters a to z, digits, spaces, - _ and . can be uploaded' };
+  if (!plainName.test(file)) return { skip: 'only WebP, PNG, JPEG and AVIF pictures can be uploaded, with names of the letters a to z, digits, spaces, - _ and . that start with a letter or digit' };
   if (appVisuals[folder]?.hero === file) return { skip: "it is the app's main picture, which the build draws into the Discord previews" };
   const pattern = pathPattern({ folder, file });
   const shown = [...pages].filter(([, text]) => text.search(pattern) >= 0);
@@ -82,9 +82,12 @@ export function planPicture(pages, { folder, file }, replace = false) {
   return earlier.size ? { app, earlier: [...earlier][0] } : { skip: 'no page shows it' };
 }
 
-export function writeAddress(pages, { earlier, url, ...picture }) {
-  const target = earlier ?? pathPattern(picture);
-  for (const [page, text] of pages) pages.set(page, text.replaceAll(target, () => url));
+// Earlier addresses go first, so that none of them is an address this run has just written.
+export function writeAddresses(pages, pictures) {
+  for (const { earlier, url, ...picture } of pictures.toSorted((a, b) => Boolean(b.earlier) - Boolean(a.earlier))) {
+    const target = earlier ?? pathPattern(picture);
+    for (const [page, text] of pages) pages.set(page, text.replaceAll(target, () => url));
+  }
 }
 
 const listFiles = async (argument) => {
@@ -134,12 +137,10 @@ const main = async (args) => {
   if (!pictures.length) return;
 
   const token = process.env.CRAFT_WIKI_TOKEN || execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim();
-  // Every upload finishes before a page changes, so a failed run leaves the pages alone.
+  // Every upload finishes before a page changes, so a failed upload leaves the pages alone.
   for (const picture of pictures) picture.url = await upload(picture, token);
-  for (const picture of pictures) {
-    writeAddress(pages, picture);
-    if (picture.earlier) console.log(`${picture.file} takes the place of ${picture.earlier}`);
-  }
+  writeAddresses(pages, pictures);
+  for (const { file, earlier } of pictures) if (earlier) console.log(`${file} takes the place of ${earlier}`);
   const changed = [...pages].filter(([page, text]) => text !== before.get(page));
   for (const [page, text] of changed) await writeFile(join(pagesFolder, page), text);
 
