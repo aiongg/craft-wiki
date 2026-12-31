@@ -1,4 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { planPicture, writeAddresses } from './media.mjs';
 
@@ -77,4 +83,40 @@ test('a picture outside the app folders belongs to the one app whose pages show 
 
 test("an app's main picture stays", () => {
   assert.match(run(`![x](${base}hero.webp)`, 'hero.webp').skip, /main picture/);
+});
+
+test('in a workflow the command lists the pictures with --check, and uploads them with an identity token without it', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'wiki-media-'));
+  const seen = [];
+  const server = createServer((request, response) => {
+    seen.push([request.url, request.headers.authorization]);
+    response.end(JSON.stringify(request.url.startsWith('/identity') ? { value: 'eyJ.x.y' } : { url }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => Promise.all([rm(root, { recursive: true }), server.close()]));
+  for (const file of ['scripts/media.mjs', 'worker/media.mjs', 'src/data/appVisuals.mjs']) await cp(fileURLToPath(new URL(`../${file}`, import.meta.url)), join(root, file));
+  const uploads = 'public/assets/uploads/photocraft';
+  const text = `![x](${base}Layers.webp)`;
+  const files = { [`src/content/docs/${page}`]: text, [`${uploads}/Layers.webp`]: 'x', [`${uploads}/deep/a.webp`]: 'x', [`${uploads}/$(id)'s.webp`]: 'x' };
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, file)), { recursive: true });
+    await writeFile(join(root, file), content);
+  }
+  const site = `http://127.0.0.1:${server.address().port}`;
+  const env = { ...process.env, CRAFT_WIKI_TOKEN: '', CRAFT_WIKI_URL: site, ACTIONS_ID_TOKEN_REQUEST_URL: `${site}/identity?v=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret' };
+  const pictures = Object.keys(files).slice(1);
+  const command = (...options) =>
+    new Promise((resolve) => execFile('node', ['scripts/media.mjs', ...options, ...pictures], { cwd: root, env }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+
+  const checked = await command('--check', '--replace');
+  assert.equal(checked.code, 1);
+  assert.match(checked.stderr, /npm run media -- --replace 'public\/assets\/uploads\/photocraft\/Layers\.webp'\n/);
+  assert.match(checked.stdout, /a\.webp stays: it is not directly in/);
+  assert.deepEqual(seen, []);
+  assert.equal(await readFile(join(root, `src/content/docs/${page}`), 'utf8'), text);
+
+  assert.equal((await command('--replace')).code, 0);
+  assert.deepEqual(seen, [['/identity?v=1&audience=https://craft.wiki', 'Bearer secret'], ['/api/media?app=photocraft&name=Layers.webp', 'token eyJ.x.y']]);
+  assert.equal(await readFile(join(root, `src/content/docs/${page}`), 'utf8'), `![x](${url})`);
+  assert.deepEqual((await readdir(join(root, uploads))).sort(), ["$(id)'s.webp", 'deep']);
 });

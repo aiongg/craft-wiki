@@ -99,8 +99,9 @@ const listFiles = async (argument) => {
     : [path];
   return paths.map((name) => {
     const parts = relative(uploads, name).split(sep);
-    if (parts.length > 2 || parts[0] === '..') throw new Error(`${name} is not in public/assets/uploads/<app>/`);
-    return [name, { path: name, folder: parts.length === 2 ? parts[0] : '', file: parts.at(-1) }];
+    if (parts[0] === '..') throw new Error(`${name} is not in public/assets/uploads/<app>/`);
+    const skip = parts.length > 2 && 'it is not directly in public/assets/uploads/<app>/';
+    return [name, { path: name, folder: parts.length === 2 ? parts[0] : '', file: parts.at(-1), skip }];
   });
 };
 
@@ -144,7 +145,7 @@ const main = async (args) => {
 
   const pictures = [];
   for (const picture of files.values()) {
-    const plan = planPicture(pages, picture, replace);
+    const plan = picture.skip ? picture : planPicture(pages, picture, replace);
     if (plan.skip) console.log(`${picture.file} stays: ${plan.skip}`);
     else if (plan.earlier && pictures.some(({ earlier }) => earlier === plan.earlier)) throw new Error(`${picture.file} and another picture would replace ${plan.earlier}`);
     else pictures.push({ ...picture, ...plan });
@@ -152,7 +153,7 @@ const main = async (args) => {
   if (!pictures.length) return;
   if (check) {
     const paths = pictures.map(({ path }) => quote(relative(root, path)));
-    throw new Error(`${pictures.length} pictures are not uploaded. Someone with write access to the wiki runs this on the branch and commits the result:\n\n  npm run media -- ${[...(replace ? ['--replace'] : []), ...paths].join(' ')}\n`);
+    throw new Error(`${pictures.length} pictures are not uploaded. Someone with write access to the wiki follows "Pictures in a pull request" in README.md and runs:\n\n  npm run media -- ${[...(replace ? ['--replace'] : []), ...paths].join(' ')}\n`);
   }
 
   // Every upload finishes before a page changes, so a failed upload leaves the pages alone.

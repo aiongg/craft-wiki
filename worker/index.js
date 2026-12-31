@@ -7,7 +7,7 @@ import { storePicture } from './media.mjs';
 //                         installation token (or legacy server GITHUB_TOKEN),
 //                         limited to wiki content. GitHub tokens from contributors
 //                         pass straight through.
-//   /api/media            Picture uploads to the media bucket, for the same sessions
+//   /api/media            Picture uploads to the media bucket, for the same sessions,
 //                         for GitHub tokens with write access to the repository, and
 //                         for the repository's own GitHub Actions workflows.
 

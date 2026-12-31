@@ -39,6 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100
           FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          BASE: ${{ github.event.pull_request.base.ref }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           if [ ! -f scripts/media.mjs ]; then
@@ -53,6 +54,14 @@ jobs:
             exit 0
           fi
           node scripts/media.mjs --replace "${pictures[@]}"
+          # Pages that this branch does not have yet may show a picture that is already on the base branch.
+          # It goes back to the version there instead of being removed.
+          git fetch --quiet --depth 1 origin "refs/heads/$BASE"
+          for picture in "${pictures[@]}"; do
+            if [ ! -e "$picture" ] && git cat-file -e "FETCH_HEAD:$picture" 2> /dev/null; then
+              git --literal-pathspecs checkout --quiet FETCH_HEAD -- "$picture"
+            fi
+          done
           git add --all src public/assets/uploads
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
