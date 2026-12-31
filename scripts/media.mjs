@@ -9,8 +9,10 @@
 //
 //   npm run media -- --replace public/assets/uploads/photocraft/layers.webp
 //
-// A picture that no page shows stays where it is.
-// The token comes from CRAFT_WIKI_TOKEN or `gh auth token`. Its owner needs write access to the repository.
+// A picture that no page shows stays where it is. --check uploads and changes nothing, and fails when
+// there are pictures to upload.
+// The token comes from CRAFT_WIKI_TOKEN, from GitHub Actions in a workflow with `id-token: write`, or from
+// `gh auth token`. Its owner needs write access to the repository.
 import { execFileSync } from 'node:child_process';
 import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
@@ -107,10 +109,22 @@ const readSource = async (folder, pattern) => {
   return new Map(await Promise.all(names.map(async (name) => [name, await readFile(join(folder, name), 'utf8')])));
 };
 
-const upload = async ({ path, app, file }, token) => {
+// An identity token from GitHub Actions is valid for minutes, so each upload asks for its own.
+const findToken = async () => {
+  const { CRAFT_WIKI_TOKEN, ACTIONS_ID_TOKEN_REQUEST_URL: address, ACTIONS_ID_TOKEN_REQUEST_TOKEN: secret } = process.env;
+  if (CRAFT_WIKI_TOKEN) return CRAFT_WIKI_TOKEN;
+  if (!address) return execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim();
+  const response = await fetch(`${address}&audience=https://craft.wiki`, { headers: { Authorization: `Bearer ${secret}` } });
+  if (!response.ok) throw new Error(`GitHub Actions gave no identity token (${response.status})`);
+  return (await response.json()).value;
+};
+
+const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+
+const upload = async ({ path, app, file }) => {
   const response = await fetch(`${site}/api/media?${new URLSearchParams({ app, name: file })}`, {
     method: 'POST',
-    headers: { Authorization: `token ${token}` },
+    headers: { Authorization: `token ${await findToken()}` },
     body: await readFile(path),
   });
   const result = await response.json().catch(() => ({}));
@@ -120,7 +134,8 @@ const upload = async ({ path, app, file }, token) => {
 
 const main = async (args) => {
   const replace = args.includes('--replace');
-  const names = args.filter((argument) => argument !== '--replace');
+  const check = args.includes('--check');
+  const names = args.filter((argument) => !['--replace', '--check'].includes(argument));
   if (!names.length) throw new Error('Name the pictures or a folder in public/assets/uploads/');
   const files = new Map((await Promise.all(names.map(listFiles))).flat());
   const pagesFolder = join(source, 'content/docs');
@@ -135,10 +150,13 @@ const main = async (args) => {
     else pictures.push({ ...picture, ...plan });
   }
   if (!pictures.length) return;
+  if (check) {
+    const paths = pictures.map(({ path }) => quote(relative(root, path)));
+    throw new Error(`${pictures.length} pictures are not uploaded. Someone with write access to the wiki runs this on the branch and commits the result:\n\n  npm run media -- ${[...(replace ? ['--replace'] : []), ...paths].join(' ')}\n`);
+  }
 
-  const token = process.env.CRAFT_WIKI_TOKEN || execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim();
   // Every upload finishes before a page changes, so a failed upload leaves the pages alone.
-  for (const picture of pictures) picture.url = await upload(picture, token);
+  for (const picture of pictures) picture.url = await upload(picture);
   writeAddresses(pages, pictures);
   for (const { file, earlier } of pictures) if (earlier) console.log(`${file} takes the place of ${earlier}`);
   const changed = [...pages].filter(([page, text]) => text !== before.get(page));

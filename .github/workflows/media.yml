@@ -1,0 +1,61 @@
+name: Pictures
+
+# Uploads the pictures a pull request adds to the media bucket and commits their addresses to its
+# branch. A pull request from a fork gets a read-only token, so there the job only lists the pictures.
+on:
+  pull_request:
+    paths: [public/assets/uploads/**]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: media-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  upload:
+    name: Move pictures to the media bucket
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: read
+      id-token: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Upload the pictures and commit their addresses
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ ! -f scripts/media.mjs ]; then
+            echo "::error::Merge main into this branch, so that it has scripts/media.mjs"
+            exit 1
+          fi
+          files=$(gh api --paginate "$FILES" --jq '.[] | select(.status != "removed") | .filename | select(startswith("public/assets/uploads/"))')
+          [ -n "$files" ] || exit 0
+          mapfile -t pictures <<< "$files"
+          if [ "$FORK" = true ]; then
+            node scripts/media.mjs --check --replace "${pictures[@]}"
+            exit 0
+          fi
+          node scripts/media.mjs --replace "${pictures[@]}"
+          git add --all src public/assets/uploads
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet --message 'Move pictures to media.craft.wiki'
+          git push origin "HEAD:refs/heads/$BRANCH"

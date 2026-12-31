@@ -95,7 +95,16 @@ Pictures live in the `craft-wiki-media` R2 bucket and are served from `https://m
 - **On [craft.wiki/upload](https://craft.wiki/upload/)**, choose the app, drop the pictures and copy the Markdown lines. The page uses your editor sign-in.
 - **From a checkout**, put the files in `public/assets/uploads/<app>/`, use them in the pages as `/assets/uploads/<app>/<file>`, and run `npm run media -- public/assets/uploads/<app>/<file>`, or name the folder instead of a file. The command uploads the pictures that pages show, writes their addresses into the pages and removes the files. Name the files with the letters a to z, digits, spaces, `-`, `_` and `.`, starting with a letter or digit. The command lists every file it leaves in place, with the reason. For pictures taken again under the name they were uploaded with, add `--replace` before the path: the new address takes the place of the old one, provided the pages show only one of the app's pictures with that name and none of them uses the file's path. The command uses `CRAFT_WIKI_TOKEN` or the GitHub CLI's token.
 
-Uploading needs the Discord editor role, or a GitHub token of someone with write access to this repository. Without either, commit the files under `public/assets/uploads/<app>/` as part of your pull request. The editor does this on its own, but puts pictures from the page's text directly in `public/assets/uploads/`. An uploaded picture is public at once, even if the page is never saved. A maintainer runs `npm run media` on the pull request's branch before a squash merge, which keeps the files out of the history of `main`.
+Uploading needs the Discord editor role, or a GitHub token of someone with write access to this repository. An uploaded picture is public at once, even if the page is never saved.
+
+#### Pictures in a pull request
+
+You can also commit pictures under `public/assets/uploads/<app>/`, use them in the pages by that path, and open a pull request. The editor does this on its own for people who cannot upload, but puts pictures from the page's text directly in `public/assets/uploads/`. What happens next depends on where the branch is:
+
+- **In this repository:** `.github/workflows/media.yml` runs the command above with `--replace` on the pictures the pull request adds or changes, and commits the result to the branch. Pull that commit before you push again. A picture that has to stay is listed in the job's log with the reason. GitHub does not run the other workflows again for this commit.
+- **In a fork:** the workflow may not upload or commit there. It fails when there are pictures to upload and shows the command. A maintainer runs it on the pull request's branch and pushes the result.
+
+Merge these pull requests with a squash merge, which keeps the files out of the history of `main`.
 
 An app's main picture (`hero` in `src/data/appVisuals.mjs`) stays in the repository, because the build draws it into the Discord previews. Pictures already under `public/assets/uploads/` keep working.
 

@@ -263,3 +263,46 @@ test('a GitHub token uploads only with write access to the wiki', async (t) => {
     assert.equal(await send(), status, String(answer));
   }
 });
+
+test('a GitHub Actions identity token uploads only when it is signed for a workflow of the wiki', async (t) => {
+  const algorithm = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };
+  const [github, stranger] = await Promise.all([1, 2].map(() => crypto.subtle.generateKey(algorithm, true, ['sign', 'verify'])));
+  const jwk = { ...(await crypto.subtle.exportKey('jwk', github.publicKey)), kid: 'k1' };
+  const encode = (value) => Buffer.from(value).toString('base64url');
+  const identity = async (claims = {}, { header = {}, key = github.privateKey } = {}) => {
+    const valid = { iss: 'https://token.actions.githubusercontent.com', aud: 'https://craft.wiki', repository: 'storytold/craft-wiki', exp: Date.now() / 1000 + 60 };
+    const text = [{ alg: 'RS256', kid: 'k1', ...header }, { ...valid, ...claims }].map((part) => encode(JSON.stringify(part))).join('.');
+    return `${text}.${encode(new Uint8Array(await crypto.subtle.sign(algorithm, key, new TextEncoder().encode(text))))}`;
+  };
+  let reply = () => Response.json({ keys: [{ ...jwk, kid: 'k0', n: 'AQAB' }, jwk] });
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, 'https://token.actions.githubusercontent.com/.well-known/jwks');
+    return reply();
+  });
+  t.mock.method(console, 'error', () => {});
+  const media = mediaEnv();
+  const send = async (token) => (await worker.fetch(post('app=photocraft&name=a.png', token), media)).status;
+  const good = await identity();
+  const [head, , signature] = good.split('.');
+  const refused = {
+    fork: await identity({ repository: 'someone/craft-wiki' }),
+    'other audience': await identity({ aud: 'https://github.com/storytold' }),
+    'other issuer': await identity({ iss: 'https://example.com' }),
+    expired: await identity({ exp: Date.now() / 1000 - 1 }),
+    'no expiry': await identity({ exp: undefined }),
+    'other key': await identity({}, { key: stranger.privateKey }),
+    'unknown key id': await identity({}, { header: { kid: 'k2' } }),
+    'other algorithm': await identity({}, { header: { alg: 'none' } }),
+    'changed claims': [head, (await identity({ actor: 'x' })).split('.')[1], signature].join('.'),
+    'no signature': good.split('.').slice(0, 2).join('.'),
+    'extra part': `${good}.x`,
+    'not JSON': 'eyJ.eyJ.eyJ',
+    'not base64': 'eyJ!.b.c',
+    'null parts': `eyJ9.${encode('null')}.${signature}`,
+  };
+  for (const [name, token] of Object.entries(refused)) assert.equal(await send(token), 403, name);
+  assert.equal(media.stored.size, 0);
+  assert.equal(await send(good), 200);
+  reply = () => new Response('', { status: 500 });
+  assert.equal(await send(good), 502);
+});
