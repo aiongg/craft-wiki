@@ -36,6 +36,9 @@ if [ "$mode" = upload ]; then
       say "This pull request's branch is \`$branch\` itself, so its pictures were not moved."
       exit 0
     fi
+  elif [ -z "$head" ]; then
+    say "The pictures were not moved, because the fork of this pull request no longer exists."
+    exit 0
   elif [ "$(field .maintainer_can_modify)" != true ]; then
     say "The pictures were not moved, because maintainers cannot commit to this pull request's branch. Its author can turn on **Allow edits by maintainers** in the sidebar; then comment \`/upload-pictures\` again. GitHub offers this only for forks owned by a person, not by an organization."
     exit 0
