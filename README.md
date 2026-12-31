@@ -108,7 +108,7 @@ The pictures stay in the pull request while you work on it, and the check **Pict
 
 If someone pushes more pictures afterwards, comment again. Pull the workflow's commit before you push.
 
-- A pull request from a fork needs no comment, and the check passes for it: GitHub does not let the workflow commit to a fork. Its pictures are merged with it, and the workflow then uploads them and commits their addresses to `main`. The same happens to any other picture that reaches `main`, such as one the editor committed because the upload failed.
+- A pull request from a fork needs no comment, and the check passes for it: GitHub does not let the workflow commit to a fork. Its pictures are merged with it, and the workflow then uploads them and commits their addresses to `main`. The same happens to any other picture that reaches `main`, such as one the editor committed because the upload failed. If that job (**Upload merged pictures**) fails, the pictures stay in the repository and the pages keep working; run `npm run media -- --replace <paths>` on `main` to move them.
 - If an upload fails, for example because a file is over 10 MB, the pull request does not change.
 - The log lists each picture that has to stay, with the reason.
 - A picture that was already on `main` when the branch started goes back to that version instead of being removed, because other pages may show it.
