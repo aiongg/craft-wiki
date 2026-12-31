@@ -3,11 +3,17 @@ name: Pictures
 # A pull request may hold pictures while people work on it, and `check` fails as long as it does. When it is
 # ready to merge, someone with write access comments /upload-pictures. `upload` then moves the pictures to
 # the media bucket and commits their addresses to the pull request's branch.
+#
+# GitHub lets a workflow commit only to this repository, not to a fork. So a fork's pictures are merged
+# with it, and `merged` then moves whatever pictures a push brought to main, the editor's among them.
 on:
   pull_request:
     paths: [public/assets/uploads/**]
   issue_comment:
     types: [created]
+  push:
+    branches: [main]
+    paths: [public/assets/uploads/**]
 
 permissions: {}
 
@@ -99,3 +105,47 @@ jobs:
       - name: Report a failure
         if: failure() && steps.move.outcome == 'failure'
         run: gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "The pictures could not be moved. The reason is in the [log]($RUN_URL)."
+
+  merged:
+    name: Upload merged pictures
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    concurrency:
+      group: upload-merged-pictures
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@v2.24.1
+        with:
+          egress-policy: audit
+      # Keeps the token, which the push below needs. Everything here is already on main.
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" \
+            --jq '.files[] | select(.status != "removed") | .filename | select(startswith("public/assets/uploads/"))')
+          [ -n "$files" ] || exit 0
+          mapfile -t pictures <<< "$files"
+          # File names may come from a fork, so workflow commands are off while media.mjs prints them.
+          token=$(uuidgen)
+          status=0
+          echo "::stop-commands::$token"
+          node scripts/media.mjs --replace "${pictures[@]}" || status=$?
+          echo "::$token::"
+          [ "$status" -eq 0 ]
+          git add --all
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet --message 'Move pictures to media.craft.wiki'
+          # shortcut: fails when a newer commit changed the same lines, and the pictures then stay in Git; retry if that happens in practice
+          git pull --quiet --rebase
+          git push --quiet

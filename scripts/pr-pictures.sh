@@ -29,20 +29,18 @@ move() {
   return "$status"
 }
 
-# Nothing is uploaded when the result cannot be committed.
-if [ "$mode" = upload ]; then
-  if [ "$head" = "$repo" ]; then
-    if [ "$branch" = "$(field .base.repo.default_branch)" ]; then
-      say "This pull request's branch is \`$branch\` itself, so its pictures were not moved."
-      exit 0
-    fi
-  elif [ -z "$head" ]; then
-    say "The pictures were not moved, because the fork of this pull request no longer exists."
-    exit 0
-  elif [ "$(field .maintainer_can_modify)" != true ]; then
-    say "The pictures were not moved, because maintainers cannot commit to this pull request's branch. Its author can turn on **Allow edits by maintainers** in the sidebar; then comment \`/upload-pictures\` again. GitHub offers this only for forks owned by a person, not by an organization."
-    exit 0
+# A workflow cannot commit to a fork, so a fork's pictures are moved after the merge: `merged` in media.yml.
+if [ "$head" != "$repo" ]; then
+  if [ "$mode" = upload ]; then
+    say "This pull request comes from a fork, so its pictures are moved to the media bucket after it is merged."
+  else
+    echo "::notice::This pull request comes from a fork, so its pictures are moved after it is merged."
   fi
+  exit 0
+fi
+if [ "$mode" = upload ] && [ "$branch" = "$(field .base.repo.default_branch)" ]; then
+  say "This pull request's branch is \`$branch\` itself, so its pictures were not moved."
+  exit 0
 fi
 
 files=$(gh api --paginate "repos/$repo/pulls/$number/files?per_page=100" \
@@ -93,5 +91,5 @@ git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 git commit --quiet --message 'Move pictures to media.craft.wiki'
 gh auth setup-git
 
-git push --quiet "https://github.com/$head" "HEAD:refs/heads/$branch"
+git push --quiet "https://github.com/$repo" "HEAD:refs/heads/$branch"
 say "The pictures are uploaded and the pages link to them. Use a squash merge, so that the files stay out of the history of \`$(field .base.ref)\`. [Log]($RUN_URL)"
