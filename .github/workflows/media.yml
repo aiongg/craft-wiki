@@ -39,7 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100
           FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
-          BASE: ${{ github.event.pull_request.base.ref }}
+          COMPARE: repos/${{ github.repository }}/compare/${{ github.event.pull_request.base.ref }}...${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           if [ ! -f scripts/media.mjs ]; then
@@ -55,8 +55,10 @@ jobs:
           fi
           node scripts/media.mjs --replace "${pictures[@]}"
           # Pages that this branch does not have yet may show a picture that is already on the base branch.
-          # It goes back to the version there instead of being removed.
-          git fetch --quiet --depth 1 origin "refs/heads/$BASE"
+          # It goes back to the version the branch started from instead of being removed, so the pull
+          # request no longer changes it.
+          start=$(gh api "$COMPARE" --jq .merge_base_commit.sha)
+          git fetch --quiet --depth 1 origin "$start"
           for picture in "${pictures[@]}"; do
             if [ ! -e "$picture" ] && git cat-file -e "FETCH_HEAD:$picture" 2> /dev/null; then
               git --literal-pathspecs checkout --quiet FETCH_HEAD -- "$picture"
