@@ -162,7 +162,7 @@ A clipping mask shows the objects under it only where they fall inside its shape
 
 The top-most selected object becomes the clipping path, and it loses its own fill and stroke. The result is a clip group.
 
-<img src="/assets/uploads/vectorcraft/clipping-mask.webp" alt="A five-pointed star filled with stripes from violet through coral to pale yellow, over a sunset sky with teal hills, a lake and an amber crescent moon. The star's clip group is selected, the Layers panel shows it expanded with seven rectangles and the clipping path, and the Object menu's Clipping Mask submenu is open with the pointer on Edit Contents" width="360" style="display: block; margin-inline: auto;" />
+<img src="https://media.craft.wiki/vectorcraft/clipping-mask-8643191d5039.webp" alt="A five-pointed star filled with stripes from violet through coral to pale yellow, over a sunset sky with teal hills, a lake and an amber crescent moon. The star's clip group is selected, the Layers panel shows it expanded with seven rectangles and the clipping path, and the Object menu's Clipping Mask submenu is open with the pointer on Edit Contents" width="360" style="display: block; margin-inline: auto;" />
 
 To work with a clip group, select it and use the other commands in **Object → Clipping Mask**:
 

@@ -158,4 +158,4 @@ The **Discord** button at the top of the window opens the Discord server too. Wi
 - [Install and manage plug-ins](/apps/vectorcraft/install-and-manage-plug-ins/): installing plug-ins, approving what they ask for, running their filters, effects, exporters and importers, and starting in Safe Mode.
 
 [VectorCraft on GitHub](https://github.com/storytold/vectorcraft) · [Product page](https://getartcraft.com/apps/vectorcraft)
-![x](/assets/uploads/vectorcraft/Clipping%20mask%202.webp)
+![x](https://media.craft.wiki/vectorcraft/clipping-mask-2-4db8cbb9390e.webp)
