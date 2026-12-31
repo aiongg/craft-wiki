@@ -22,7 +22,7 @@ export const pictureName = (fileName) =>
     .normalize('NFKD')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .slice(0, 80)
+    .slice(0, 200)
     .replace(/^-+|-+$/g, '') || 'picture';
 
 const contentHash = async (bytes) =>
@@ -32,7 +32,7 @@ const contentHash = async (bytes) =>
     .join('');
 
 // Returns { status, body } for POST /api/media?app=<app>&name=<file name> with the picture as body.
-export const storePicture = async (request, url, env, uploader) => {
+export const storePicture = async (request, url, env) => {
   const refuse = (status, message) => ({ status, body: { message } });
   const app = url.searchParams.get('app') ?? '';
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(app)) return refuse(400, 'Name the app, for example app=photocraft');
@@ -48,7 +48,6 @@ export const storePicture = async (request, url, env, uploader) => {
   await env.MEDIA.put(key, bytes, {
     onlyIf: { etagDoesNotMatch: '*' },
     httpMetadata: { contentType: TYPES[type], cacheControl: 'public, max-age=31536000, immutable' },
-    customMetadata: { uploader },
   });
   const address = `${env.MEDIA_URL}/${key}`;
   return { status: 200, body: { url: address, markdown: `![${name.replaceAll('-', ' ')}](${address})` } };

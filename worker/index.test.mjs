@@ -217,9 +217,8 @@ test('a session uploads a picture and gets the same address for the same content
   assert.equal((await send(png)).url, first.url);
   assert.notEqual((await send(new Uint8Array([...png, 4]))).url, first.url);
   assert.equal(media.stored.size, 2);
-  const [{ httpMetadata, customMetadata }] = media.stored.values();
+  const [{ httpMetadata }] = media.stored.values();
   assert.equal(httpMetadata.contentType, 'image/png');
-  assert.equal(customMetadata.uploader, 'discord:42');
 });
 
 test('uploads are refused without a right, a bucket or a picture', async () => {
@@ -244,11 +243,23 @@ test('uploads are refused without a right, a bucket or a picture', async () => {
 });
 
 test('a GitHub token uploads only with write access to the wiki', async (t) => {
-  const replies = { '/repos/storytold/craft-wiki': { permissions: { push: true } }, '/user': { login: 'ada' } };
-  t.mock.method(globalThis, 'fetch', async (url) => Response.json(replies[new URL(url).pathname]));
+  let reply = () => Response.json({ permissions: { push: true } });
+  t.mock.method(globalThis, 'fetch', async () => reply());
+  t.mock.method(console, 'error', () => {});
   const media = mediaEnv();
-  assert.equal((await worker.fetch(post('app=photocraft&name=a.png', 'ghp_x'), media)).status, 200);
-  assert.equal([...media.stored.values()][0].customMetadata.uploader, 'github:ada');
-  replies['/repos/storytold/craft-wiki'] = { permissions: { push: false } };
-  assert.equal((await worker.fetch(post('app=photocraft&name=b.png', 'ghp_x'), media)).status, 403);
+  const send = async (target = media) => (await worker.fetch(post('app=photocraft&name=a.png', 'ghp_x'), target)).status;
+  assert.equal(await send(), 200);
+  assert.equal(await send({ ...media, MEDIA: { put: async () => { throw new Error('R2 is down'); } } }), 502);
+  const answers = [
+    [() => Response.json({ permissions: { push: false } }), 403],
+    [() => Response.json({}), 403],
+    [() => Response.json({}, { status: 401 }), 403],
+    [() => Response.json({}, { status: 500 }), 502],
+    [() => new Response('<html>'), 502],
+    [() => { throw new TypeError('network'); }, 502],
+  ];
+  for (const [answer, status] of answers) {
+    reply = answer;
+    assert.equal(await send(), status, String(answer));
+  }
 });

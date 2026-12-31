@@ -448,19 +448,15 @@ const proxyGithub = async (request, url, env) => {
   return forward(request, target, serverToken);
 };
 
-// Names the person behind a session or a GitHub token that may write to the repository, or null.
-const findUploader = async (token, env) => {
-  if (token.startsWith(SESSION_PREFIX)) {
-    const session = await readSession(token, env.SESSION_SECRET);
-    return session && `discord:${session.sub}`;
-  }
-  const github = (path) =>
-    fetch(`https://api.github.com${path}`, {
-      headers: { Authorization: `token ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'craft-wiki-editor' },
-    }).then((response) => (response.ok ? response.json() : null));
-  const repo = await github(`/repos/${REPO}`);
-  if (!repo?.permissions?.push) return null;
-  return `github:${(await github('/user'))?.login ?? 'unknown'}`;
+// Whether a session or the owner of a GitHub token may upload. Throws when GitHub gives no clear answer.
+const mayUpload = async (token, env) => {
+  if (token.startsWith(SESSION_PREFIX)) return Boolean(await readSession(token, env.SESSION_SECRET));
+  const response = await fetch(`https://api.github.com/repos/${REPO}`, {
+    headers: { Authorization: `token ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'craft-wiki-editor' },
+  });
+  if ([401, 403, 404].includes(response.status)) return false;
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  return (await response.json()).permissions?.push === true;
 };
 
 const uploadPicture = async (request, url, env) => {
@@ -468,10 +464,14 @@ const uploadPicture = async (request, url, env) => {
   if (!env.MEDIA) return json({ message: 'Picture uploads are not configured' }, 503);
   const token = request.headers.get('Authorization')?.replace(/^(token|bearer)\s+/i, '');
   if (!token) return json({ message: 'Sign in to upload pictures' }, 401);
-  const uploader = await findUploader(token, env);
-  if (!uploader) return json({ message: 'Your sign-in has expired or cannot upload pictures' }, 403);
-  const { status, body } = await storePicture(request, url, env, uploader);
-  return json(body, status);
+  try {
+    if (!(await mayUpload(token, env))) return json({ message: 'Your sign-in has expired or cannot upload pictures' }, 403);
+    const { status, body } = await storePicture(request, url, env);
+    return json(body, status);
+  } catch (error) {
+    console.error('Picture upload failed', error);
+    return json({ message: 'The picture could not be stored. Please try again.' }, 502);
+  }
 };
 
 export default {
