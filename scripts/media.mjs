@@ -16,69 +16,75 @@ import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appVisuals } from '../src/data/appVisuals.mjs';
-import { pictureName } from '../worker/media.js';
+import { pictureName } from '../worker/media.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const uploads = join(root, 'public/assets/uploads');
 const source = join(root, 'src');
 const site = process.env.CRAFT_WIKI_URL ?? 'https://craft.wiki';
 
-// Makes a path as a page writes it (percent-encoded, with &amp;, any accent form) equal to the path on disk.
-const plain = (text) =>
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Names whose spelling in a page is certain. Spaces may appear as %20, and Markdown may escape _ . and -.
+const plainName = /^[a-z0-9][\w .-]*\.(webp|png|jpe?g|avif)$/i;
+
+const pathOf = ({ folder, file }) => `/assets/uploads/${folder && `${folder}/`}${file}`;
+
+// Finds a picture's path where it is the whole target: between quotes or angle brackets, in a Markdown
+// link, or as the rest of a line (frontmatter, link definitions), the last two with an optional title.
+// Any other use, such as a query string or a longer name, does not match.
+const pathPattern = (picture) => {
+  const spelled = [...pathOf(picture)].map((char) => (char === ' ' ? '(?: |%20)' : `${/[_.-]/.test(char) ? '\\\\?' : ''}${escape(char)}`)).join('');
+  const path = `(?:https://craft\\.wiki)?${spelled}`;
+  const title = `(?:"[^"\\n]*"|'[^'\\n]*')`;
+  return new RegExp(
+    [
+      `(?<=")${path}(?=")`,
+      `(?<=')${path}(?=')`,
+      `(?<=<)${path}(?=>)`,
+      `(?<=\\]\\()${path}(?=(?:[ \\t]+${title})?[ \\t]*\\))`,
+      `(?<=^[^\\n/]*[ \\t])${path}(?=(?:[ \\t]+${title})?[ \\t\\r]*$)`,
+    ].join('|'),
+    'gm',
+  );
+};
+
+// Undoes percent encoding, HTML character references and Markdown escapes, to find a path in any spelling.
+const loose = (text) =>
   text
-    .replaceAll('&amp;', '&')
-    .replace(/(?:%[0-9a-f]{2})+/gi, (codes) => {
-      try {
-        return decodeURIComponent(codes);
-      } catch {
-        return codes;
-      }
+    .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (reference, hex, decimal) => {
+      const code = hex ? parseInt(hex, 16) : Number(decimal);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : reference;
     })
-    .normalize('NFC');
+    .replace(/%([2-7][0-9a-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replaceAll('\\', '');
 
-const closing = { '"': '"', "'": "'", '<': '>' };
-
-// Calls `change` with each picture path under /assets/uploads/ and puts its result, if any, in the path's
-// place. A path in quotes or angle brackets ends at the closing one; any other ends at its extension.
-const changePaths = (text, change) =>
-  text.replace(/(^|[^\w/.-])((?:https:\/\/craft\.wiki)?\/assets\/uploads\/)([^\n"'<>]+)(?=(["'>]?))/gm, (all, before, base, rest, after) => {
-    const path = after && closing[before] === after ? rest : rest.match(/^\S+?\.(?:webp|png|jpe?g|avif)(?!\.?[\w%-])/i)?.[0];
-    if (!path) return before + base + changePaths(rest, change);
-    return before + (change(plain(path)) ?? base + path) + changePaths(rest.slice(path.length), change);
-  });
-
-const pathOf = ({ folder, file }) => plain(folder ? `${folder}/${file}` : file);
+const mentions = (texts, picture) => texts.some((text) => text.includes(pathOf(picture)));
 
 const addresses = (text, app, file) =>
-  text.match(new RegExp(`https://media\\.craft\\.wiki/${app}/${pictureName(file)}-[0-9a-f]{12}\\.(?:webp|png|jpg|avif)`, 'g')) ?? [];
+  text.match(new RegExp(`https://media\\.craft\\.wiki/${escape(app)}/${pictureName(file)}-[0-9a-f]{12}\\.(?:webp|png|jpg|avif)`, 'g')) ?? [];
 
 // Finds the app a picture belongs to and, with `replace`, the address it takes the place of. `pages` maps
 // paths in src/content/docs/ to text, and `folder` is '' for a picture directly in public/assets/uploads/,
 // where the editor puts pictures from people who cannot upload. Returns { skip } with the reason when the
 // picture has to stay.
 export function planPicture(pages, { folder, file }, replace = false) {
+  if (!plainName.test(file)) return { skip: 'only WebP, PNG, JPEG and AVIF pictures named with the letters a to z, digits, spaces, - _ and . can be uploaded' };
   if (appVisuals[folder]?.hero === file) return { skip: "it is the app's main picture, which the build draws into the Discord previews" };
-  const path = pathOf({ folder, file });
-  const shown = [...pages].filter(([, text]) => {
-    let found = false;
-    changePaths(text, (other) => void (found ||= other === path));
-    return found;
-  });
+  const pattern = pathPattern({ folder, file });
+  const shown = [...pages].filter(([, text]) => text.search(pattern) >= 0);
   const apps = new Set(folder ? [folder] : shown.map(([page]) => page.split(/[\\/]/)).map(([top, app]) => (top === 'apps' ? app : null)));
   const [app] = apps;
-  if (shown.length) return apps.size === 1 && app ? { app } : { skip: 'it is not shown by the pages of exactly one app; move it to that app\'s folder' };
-  if (!replace || !app) return { skip: 'no page shows it' };
-  if (/[^\0-\x7f]/.test(file.normalize('NFKD').replace(/\p{M}/gu, ''))) return { skip: 'its name has letters that addresses leave out, so its old address is uncertain' };
-  const earlier = new Set([...pages.values()].flatMap((text) => addresses(text, app, file)));
+  if (shown.length) return apps.size === 1 && app ? { app } : { skip: "it is not shown by the pages of exactly one app; move it to that app's folder" };
+  if (mentions([...pages.values()].map(loose), { folder, file })) return { skip: 'a page uses its path in a form this command does not change' };
+  const earlier = new Set(replace && app ? [...pages.values()].flatMap((text) => addresses(text, app, file)) : []);
   if (earlier.size > 1) return { skip: `the pages show several pictures with this name:\n  ${[...earlier].join('\n  ')}` };
   return earlier.size ? { app, earlier: [...earlier][0] } : { skip: 'no page shows it' };
 }
 
 export function writeAddress(pages, { earlier, url, ...picture }) {
-  const path = pathOf(picture);
-  for (const [page, text] of pages) {
-    pages.set(page, earlier ? text.replaceAll(earlier, () => url) : changePaths(text, (other) => (other === path ? url : undefined)));
-  }
+  const target = earlier ?? pathPattern(picture);
+  for (const [page, text] of pages) pages.set(page, text.replaceAll(target, () => url));
 }
 
 const listFiles = async (argument) => {
@@ -120,9 +126,7 @@ const main = async (args) => {
 
   const pictures = [];
   for (const picture of files.values()) {
-    const plan = /\.(webp|png|jpe?g|avif)$/i.test(picture.file)
-      ? planPicture(pages, picture, replace)
-      : { skip: 'only WebP, PNG, JPEG and AVIF pictures can be uploaded' };
+    const plan = planPicture(pages, picture, replace);
     if (plan.skip) console.log(`${picture.file} stays: ${plan.skip}`);
     else if (plan.earlier && pictures.some(({ earlier }) => earlier === plan.earlier)) throw new Error(`${picture.file} and another picture would replace ${plan.earlier}`);
     else pictures.push({ ...picture, ...plan });
@@ -132,13 +136,16 @@ const main = async (args) => {
   const token = process.env.CRAFT_WIKI_TOKEN || execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim();
   // Every upload finishes before a page changes, so a failed run leaves the pages alone.
   for (const picture of pictures) picture.url = await upload(picture, token);
-  for (const picture of pictures) writeAddress(pages, picture);
+  for (const picture of pictures) {
+    writeAddress(pages, picture);
+    if (picture.earlier) console.log(`${picture.file} takes the place of ${picture.earlier}`);
+  }
   const changed = [...pages].filter(([page, text]) => text !== before.get(page));
   for (const [page, text] of changed) await writeFile(join(pagesFolder, page), text);
 
-  const rest = [...(await readSource(source, /\.(mdx?|astro|mjs|js|ts|css|json)$/)).values()].map(plain);
+  const rest = [...(await readSource(source, /\.(mdx?|astro|mjs|js|ts|css|json)$/)).values()].map(loose);
   for (const picture of pictures) {
-    if (rest.some((text) => text.includes(`/assets/uploads/${pathOf(picture)}`))) console.log(`${picture.file} stays as well: something in src/ still uses its path`);
+    if (mentions(rest, picture)) console.log(`${picture.file} stays as well: something in src/ still uses its path`);
     else await rm(picture.path);
   }
   console.log(`Uploaded ${pictures.length} pictures and changed ${changed.length} pages`);

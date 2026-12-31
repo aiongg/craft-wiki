@@ -1,4 +1,4 @@
-import { storePicture } from './media.js';
+import { storePicture } from './media.mjs';
 
 // Serves the static wiki and adds three things under /api/:
 //   /api/auth             Discord sign-in for the editor. A member of the guild
