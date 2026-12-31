@@ -12,7 +12,11 @@ export const pictureType = (bytes) => {
   if (ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 12) === 'WEBP') return 'webp';
   if (ascii(bytes, 0, 8) === '\x89PNG\r\n\x1a\n') return 'png';
   if (ascii(bytes, 0, 3) === '\xff\xd8\xff') return 'jpg';
-  if (ascii(bytes, 4, 8) === 'ftyp' && ['avif', 'avis'].includes(ascii(bytes, 8, 12))) return 'avif';
+  if (ascii(bytes, 4, 8) === 'ftyp') {
+    // The box starts with its length; the main brand is at 8 and the compatible ones start at 16.
+    const end = Math.min(new DataView(bytes.buffer, bytes.byteOffset).getUint32(0), bytes.length, 256);
+    for (let at = 8; at + 4 <= end; at += 4) if (['avif', 'avis'].includes(ascii(bytes, at, at + 4))) return 'avif';
+  }
   return null;
 };
 

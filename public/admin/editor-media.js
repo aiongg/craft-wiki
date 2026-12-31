@@ -17,6 +17,15 @@ const drop = (editor, fill) => {
   handingOver = false;
 };
 
+// Sveltia adds a picture at the cursor, so the cursor goes to where the picture was dropped.
+const moveCursor = (editor, { clientX, clientY }) => {
+  const position = document.caretPositionFromPoint?.(clientX, clientY);
+  const range = position ? null : document.caretRangeFromPoint?.(clientX, clientY);
+  const node = position?.offsetNode ?? range?.startContainer;
+  if (node && editor.contains(node)) getSelection().collapse(node, position?.offset ?? range.startOffset);
+};
+
+let active = 0;
 const status = document.createElement('div');
 status.setAttribute('role', 'status');
 status.style.cssText = 'position:fixed;inset:auto 1rem 1rem auto;z-index:9999;padding:.6rem 1rem;border-radius:.4rem;background:#b9cbff;color:#111217;font:14px system-ui,sans-serif';
@@ -32,6 +41,7 @@ const upload = async (app, editor, files, alt) => {
   const isOpen = () => editor.isConnected && location.hash === view;
   status.textContent = files.length > 1 ? `Uploading ${files.length} pictures…` : 'Uploading picture…';
   document.body.append(status);
+  active += 1;
   const errors = [];
   for (const file of files) {
     try {
@@ -46,7 +56,8 @@ const upload = async (app, editor, files, alt) => {
       else errors.push(`${file.name}: ${error.message}`);
     }
   }
-  status.remove();
+  active -= 1;
+  if (!active) status.remove();
   if (errors.length) alert(`These pictures were not added:\n${errors.join('\n')}`);
 };
 
@@ -59,6 +70,7 @@ const intercept = (event) => {
   if (!editor?.isContentEditable || !app || !files.length || !files.every(({ type }) => TYPES.includes(type))) return;
   event.preventDefault();
   event.stopImmediatePropagation();
+  if (event.type === 'drop') moveCursor(editor, event);
   // A picture copied from a web page comes with its <img>, which holds the description.
   const source = new DOMParser().parseFromString(data.getData('text/html'), 'text/html').querySelector('img');
   upload(app, editor, files.map(named), files.length === 1 ? (source?.alt ?? '') : '');

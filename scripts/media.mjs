@@ -148,7 +148,7 @@ const main = async ({ replace, check }) => {
 
   // The checkout may name a main picture that this script's own appVisuals does not have, such as a new app's.
   const visuals = await readFile(join(source, 'data/appVisuals.mjs'), 'utf8').catch(() => '');
-  const isHero = ({ folder, file }) => folder && new RegExp(`(?<![\\w-])${escape(folder)}['"]?\\s*:\\s*\\{[^}]*\\bhero\\s*:\\s*['"]${escape(file)}['"]`).test(visuals);
+  const isHero = ({ folder, file }) => folder && new RegExp(`(?<![\\w-])${escape(folder)}['"]?\\s*:\\s*\\{[^}]*\\bhero\\s*:\\s*['"\`]${escape(file)}['"\`]`).test(visuals);
 
   const pictures = [];
   for (const picture of files.values()) {

@@ -96,7 +96,7 @@ test('in a workflow the command works on another checkout: --check lists its pic
   t.after(() => Promise.all([rm(root, { recursive: true }), server.close()]));
   const uploads = 'public/assets/uploads/photocraft';
   const text = `![x](${base}Layers.webp)`;
-  const files = { [`src/content/docs/${page}`]: text, [`${uploads}/Layers.webp`]: 'x', [`${uploads}/deep/a.webp`]: 'x', [`${uploads}/$(id)'s.webp`]: 'x', 'public/assets/uploads/newcraft/main.webp': 'x', 'src/content/docs/apps/newcraft/a.md': '![x](/assets/uploads/newcraft/main.webp)', 'src/data/appVisuals.mjs': "throw new Error('run');\n  oldcraft: { hero: 'Layers.webp' },\n  newcraft: {\n    name: 'New',\n    hero: 'main.webp',\n  }," };
+  const files = { [`src/content/docs/${page}`]: text, [`${uploads}/Layers.webp`]: 'x', [`${uploads}/deep/a.webp`]: 'x', [`${uploads}/$(id)'s.webp`]: 'x', 'public/assets/uploads/newcraft/main.webp': 'x', 'src/content/docs/apps/newcraft/a.md': '![x](/assets/uploads/newcraft/main.webp)', 'src/data/appVisuals.mjs': "throw new Error('run');\n  oldcraft: { hero: 'Layers.webp' },\n  newcraft: {\n    name: 'New',\n    hero: `main.webp`,\n  }," };
   for (const [file, content] of Object.entries(files)) {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await writeFile(join(root, file), content);

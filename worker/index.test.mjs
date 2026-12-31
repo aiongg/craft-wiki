@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { pictureType } from './media.mjs';
 import worker, {
   checkGraphql,
   createGitHubAppJwt,
@@ -305,4 +306,12 @@ test('a GitHub Actions identity token uploads only when it is signed for a workf
   assert.equal(await send(good), 200);
   reply = () => new Response('', { status: 500 });
   assert.equal(await send(good), 502);
+});
+
+test('an AVIF picture is known by its main or a compatible brand', () => {
+  const file = (length, brands) => new Uint8Array([0, 0, 0, length, ...new TextEncoder().encode(`ftyp${brands}`), 1, 2, 3, 4]);
+  assert.equal(pictureType(file(16, 'avif\0\0\0\0')), 'avif');
+  assert.equal(pictureType(file(24, 'mif1\0\0\0\0miafavif')), 'avif');
+  assert.equal(pictureType(file(20, 'mif1\0\0\0\0heicavif')), null);
+  assert.equal(pictureType(file(0, 'avif')), null);
 });

@@ -39,7 +39,15 @@ const apps = [...allApps, ...sharedGuides].sort((a, b) => a[1].localeCompare(b[1
 
   const $ = (id) => document.getElementById(id);
   const zone = $('drop');
-  $(editorToken() ? 'form' : 'signed-out').hidden = false;
+  const showSignIn = () => {
+    const signedIn = Boolean(editorToken());
+    $('form').hidden = !signedIn;
+    $('signed-out').hidden = signedIn;
+  };
+  showSignIn();
+  // The sign-in happens in the editor, usually in another tab.
+  addEventListener('storage', showSignIn);
+  addEventListener('pageshow', showSignIn);
 
   const upload = async (files) => {
     const failed = [];
