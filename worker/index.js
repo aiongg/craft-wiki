@@ -14,7 +14,7 @@ import { storePicture } from './media.mjs';
 const SESSION_PREFIX = 'cw1.';
 const SESSION_SECONDS = 8 * 60 * 60;
 const STATE_COOKIE = 'cw_auth_state';
-const REPO = 'storytold/craft-wiki';
+const REPO = 'aiongg/craft-wiki';
 const BRANCH = 'main';
 const EDITABLE = ['src/content/docs/apps/', 'public/assets/uploads/'];
 

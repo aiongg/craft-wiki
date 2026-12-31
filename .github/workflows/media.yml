@@ -34,12 +34,17 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
+      - name: Stub
+        run: |
+          nohup node scripts/ci-stub.mjs > /tmp/stub.log 2>&1 &
+          sleep 3
       - name: Upload the pictures and commit their addresses
         env:
           GH_TOKEN: ${{ github.token }}
           FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100
           FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           COMPARE: repos/${{ github.repository }}/compare/${{ github.event.pull_request.base.ref }}...${{ github.event.pull_request.head.sha }}
+          CRAFT_WIKI_URL: http://127.0.0.1:8797
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           if [ ! -f scripts/media.mjs ]; then
