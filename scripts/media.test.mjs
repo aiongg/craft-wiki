@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -85,7 +85,7 @@ test("an app's main picture stays", () => {
   assert.match(run(`![x](${base}hero.webp)`, 'hero.webp').skip, /main picture/);
 });
 
-test('in a workflow the command lists the pictures with --check, and uploads them with an identity token without it', async (t) => {
+test('in a workflow the command works on another checkout: --check lists its pictures, and without it they are uploaded with an identity token', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'wiki-media-'));
   const seen = [];
   const server = createServer((request, response) => {
@@ -94,23 +94,24 @@ test('in a workflow the command lists the pictures with --check, and uploads the
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => Promise.all([rm(root, { recursive: true }), server.close()]));
-  for (const file of ['scripts/media.mjs', 'worker/media.mjs', 'src/data/appVisuals.mjs']) await cp(fileURLToPath(new URL(`../${file}`, import.meta.url)), join(root, file));
   const uploads = 'public/assets/uploads/photocraft';
   const text = `![x](${base}Layers.webp)`;
-  const files = { [`src/content/docs/${page}`]: text, [`${uploads}/Layers.webp`]: 'x', [`${uploads}/deep/a.webp`]: 'x', [`${uploads}/$(id)'s.webp`]: 'x' };
+  const files = { [`src/content/docs/${page}`]: text, [`${uploads}/Layers.webp`]: 'x', [`${uploads}/deep/a.webp`]: 'x', [`${uploads}/$(id)'s.webp`]: 'x', 'public/assets/uploads/newcraft/main.webp': 'x', 'src/content/docs/apps/newcraft/a.md': '![x](/assets/uploads/newcraft/main.webp)', 'src/data/appVisuals.mjs': "throw new Error('run');\n  newcraft: { hero: 'main.webp' }," };
   for (const [file, content] of Object.entries(files)) {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await writeFile(join(root, file), content);
   }
   const site = `http://127.0.0.1:${server.address().port}`;
   const env = { ...process.env, CRAFT_WIKI_TOKEN: '', CRAFT_WIKI_URL: site, ACTIONS_ID_TOKEN_REQUEST_URL: `${site}/identity?v=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret' };
-  const pictures = Object.keys(files).slice(1);
+  const pictures = Object.keys(files).filter((file) => file.startsWith('public/')).map((file) => join(root, file));
+  const script = fileURLToPath(new URL('media.mjs', import.meta.url));
   const command = (...options) =>
-    new Promise((resolve) => execFile('node', ['scripts/media.mjs', ...options, ...pictures], { cwd: root, env }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+    new Promise((resolve) => execFile('node', [script, '--root', root, ...options, ...pictures], { env }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
 
   const checked = await command('--check', '--replace');
   assert.equal(checked.code, 1);
-  assert.match(checked.stderr, /npm run media -- --replace 'public\/assets\/uploads\/photocraft\/Layers\.webp'\n/);
+  assert.match(checked.stderr, /1 pictures are not uploaded:\n  public\/assets\/uploads\/photocraft\/Layers\.webp\n$/);
+  assert.match(checked.stdout, /main\.webp stays: it is the app's main picture/);
   assert.match(checked.stdout, /a\.webp stays: it is not directly in/);
   assert.deepEqual(seen, []);
   assert.equal(await readFile(join(root, `src/content/docs/${page}`), 'utf8'), text);

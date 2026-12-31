@@ -99,12 +99,21 @@ Uploading needs the Discord editor role, or a GitHub token of someone with write
 
 #### Pictures in a pull request
 
-You can also commit pictures under `public/assets/uploads/<app>/`, use them in the pages by that path, and open a pull request. The editor does this on its own for people who cannot upload, but puts pictures from the page's text directly in `public/assets/uploads/`. What happens next depends on where the branch is:
+You can also commit pictures under `public/assets/uploads/<app>/`, use them in the pages by that path, and open a pull request, from a branch here or from a fork. The editor does this on its own for people who cannot upload, but puts pictures from the page's text directly in `public/assets/uploads/`.
 
-- **In this repository:** `.github/workflows/media.yml` runs the command above with `--replace` on the pictures the pull request adds or changes, and commits the result to the branch. Pull that commit before you push again. A picture that has to stay is listed in the job's log with the reason. If an upload fails, for example because a file is over 10 MB, the job fails and changes nothing. A picture that was already on `main` when the branch started goes back to that version instead of being removed, because other pages may show it. GitHub holds the other workflows for the new commit until someone with write access clicks **Approve workflows to run** on the pull request.
-- **In a fork:** the workflow may not upload or commit there. It fails when there are pictures to upload and lists them in the log. A maintainer checks that the pull request changes nothing outside `src/content/` and `public/assets/uploads/`, because the command runs the branch's code with the maintainer's GitHub token. Then they merge `main` into the branch, run `npm run media -- --replace` with the listed files, restore those that are also on `main` (`git checkout origin/main -- <file>`), and push the result.
+The pictures stay in the pull request while you work on it, and the check **Pictures are uploaded** fails until they are moved. When the pull request is ready to merge:
 
-Merge these pull requests with a squash merge, which keeps the files out of the history of `main`.
+1. Someone with write access comments `/upload-pictures` on it. `.github/workflows/media.yml` then uploads the pictures, writes their addresses into the pages and commits the result to the pull request's branch. A comment on the pull request says when that is done.
+2. They merge it with a squash merge, which keeps the files out of the history of `main`.
+
+If someone pushes more pictures afterwards, comment again. Pull the workflow's commit before you push.
+
+- When a fork does not allow edits by maintainers, the workflow opens a new pull request with the result and links it.
+- If an upload fails, for example because a file is over 10 MB, the pull request does not change.
+- The log lists each picture that has to stay, with the reason.
+- A picture that was already on `main` when the branch started goes back to that version instead of being removed, because other pages may show it.
+- GitHub holds the other workflows for the new commit until someone with write access clicks **Approve workflows to run**.
+- The workflow runs the scripts of `main`, never those of the pull request.
 
 An app's main picture (`hero` in `src/data/appVisuals.mjs`) stays in the repository, because the build draws it into the Discord previews. Pictures already under `public/assets/uploads/` keep working.
 

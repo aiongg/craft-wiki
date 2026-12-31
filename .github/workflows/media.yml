@@ -1,27 +1,25 @@
 name: Pictures
 
-# Uploads the pictures a pull request adds to the media bucket and commits their addresses to its
-# branch. A pull request from a fork gets a read-only token, so there the job only lists the pictures.
+# A pull request may hold pictures while people work on it, and `check` fails as long as it does. When it is
+# ready to merge, someone with write access comments /upload-pictures. `upload` then moves the pictures to
+# the media bucket and commits their addresses to the pull request's branch.
 on:
   pull_request:
     paths: [public/assets/uploads/**]
+  issue_comment:
+    types: [created]
 
-permissions:
-  contents: read
-
-concurrency:
-  group: media-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
-  upload:
-    name: Move pictures to the media bucket
+  check:
+    name: Pictures are uploaded
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
       pull-requests: read
-      id-token: write
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@v2.24.1
@@ -29,44 +27,56 @@ jobs:
           egress-policy: audit
       - uses: actions/checkout@v7.0.1
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
-      - name: Upload the pictures and commit their addresses
+      - run: scripts/pr-pictures.sh check "$NUMBER"
         env:
           GH_TOKEN: ${{ github.token }}
-          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100
-          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
-          COMPARE: repos/${{ github.repository }}/compare/${{ github.event.pull_request.base.ref }}...${{ github.event.pull_request.head.sha }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
+          NUMBER: ${{ github.event.pull_request.number }}
+
+  upload:
+    name: Upload pictures
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/upload-pictures')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    concurrency:
+      group: upload-pictures-${{ github.event.issue.number }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMBER: ${{ github.event.issue.number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@v2.24.1
+        with:
+          egress-policy: audit
+      - name: Check that the commenter has write access
+        env:
+          COMMENTER: ${{ github.event.comment.user.login }}
         run: |
-          if [ ! -f scripts/media.mjs ]; then
-            echo "::error::Merge main into this branch, so that it has scripts/media.mjs"
-            exit 1
-          fi
-          files=$(gh api --paginate "$FILES" --jq '.[] | select(.status != "removed") | .filename | select(startswith("public/assets/uploads/"))')
-          [ -n "$files" ] || exit 0
-          mapfile -t pictures <<< "$files"
-          if [ "$FORK" = true ]; then
-            node scripts/media.mjs --check --replace "${pictures[@]}"
-            exit 0
-          fi
-          node scripts/media.mjs --replace "${pictures[@]}"
-          # Pages that this branch does not have yet may show a picture that is already on the base branch.
-          # It goes back to the version the branch started from instead of being removed, so the pull
-          # request no longer changes it.
-          start=$(gh api "$COMPARE" --jq .merge_base_commit.sha)
-          git fetch --quiet --depth 1 origin "$start"
-          for picture in "${pictures[@]}"; do
-            if [ ! -e "$picture" ] && git cat-file -e "FETCH_HEAD:$picture" 2> /dev/null; then
-              git --literal-pathspecs checkout --quiet FETCH_HEAD -- "$picture"
-            fi
-          done
-          git add --all src public/assets/uploads
-          if git diff --cached --quiet; then exit 0; fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit --quiet --message 'Move pictures to media.craft.wiki'
-          git push origin "HEAD:refs/heads/$BRANCH"
+          access=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENTER/permission" --jq .permission)
+          case "$access" in
+            admin | write) ;;
+            *) echo "::error::Uploading needs write access to this repository"; exit 1 ;;
+          esac
+      # The default branch, never the pull request's: see scripts/pr-pictures.sh.
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - id: move
+        run: scripts/pr-pictures.sh upload "$NUMBER"
+      - name: Report a failure
+        if: failure() && steps.move.outcome == 'failure'
+        run: gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "The pictures could not be moved. The reason is in the [log]($RUN_URL)."

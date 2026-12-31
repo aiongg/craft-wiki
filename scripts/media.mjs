@@ -10,17 +10,23 @@
 //   npm run media -- --replace public/assets/uploads/photocraft/layers.webp
 //
 // A picture that no page shows stays where it is. --check uploads and changes nothing, and fails when
-// there are pictures to upload.
+// there are pictures to upload. --root <folder> works on another checkout of the wiki without running its code.
 // The token comes from CRAFT_WIKI_TOKEN, from GitHub Actions in a workflow with `id-token: write`, or from
 // `gh auth token`. Its owner needs write access to the repository.
 import { execFileSync } from 'node:child_process';
 import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { appVisuals } from '../src/data/appVisuals.mjs';
 import { pictureName } from '../worker/media.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const { values: options, positionals: names } = parseArgs({
+  args: process.argv[1] && basename(process.argv[1]) === 'media.mjs' ? process.argv.slice(2) : [],
+  options: { replace: { type: 'boolean', default: false }, check: { type: 'boolean', default: false }, root: { type: 'string' } },
+  allowPositionals: true,
+});
+const root = options.root ? resolve(options.root) : fileURLToPath(new URL('..', import.meta.url));
 const uploads = join(root, 'public/assets/uploads');
 const source = join(root, 'src');
 const site = process.env.CRAFT_WIKI_URL ?? 'https://craft.wiki';
@@ -66,13 +72,15 @@ const mentions = (texts, picture) => texts.some((text) => text.includes(pathOf(p
 const addresses = (text, app, file) =>
   text.match(new RegExp(`https://media\\.craft\\.wiki/${escape(app)}/${pictureName(file)}-[0-9a-f]{12}\\.(?:webp|png|jpg|avif)`, 'g')) ?? [];
 
+const heroReason = "it is the app's main picture, which the build draws into the Discord previews";
+
 // Finds the app a picture belongs to and, with `replace`, the address it takes the place of. `pages` maps
 // paths in src/content/docs/ to text, and `folder` is '' for a picture directly in public/assets/uploads/,
 // where the editor puts pictures from people who cannot upload. Returns { skip } with the reason when the
 // picture has to stay.
 export function planPicture(pages, { folder, file }, replace = false) {
   if (!plainName.test(file)) return { skip: 'only WebP, PNG, JPEG and AVIF pictures can be uploaded, with names of the letters a to z, digits, spaces, - _ and . that start with a letter or digit' };
-  if (appVisuals[folder]?.hero === file) return { skip: "it is the app's main picture, which the build draws into the Discord previews" };
+  if (appVisuals[folder]?.hero === file) return { skip: heroReason };
   const pattern = pathPattern({ folder, file });
   const shown = [...pages].filter(([, text]) => text.search(pattern) >= 0);
   const apps = new Set(folder ? [folder] : shown.map(([page]) => page.split(/[\\/]/)).map(([top, app]) => (top === 'apps' ? app : null)));
@@ -120,8 +128,6 @@ const findToken = async () => {
   return (await response.json()).value;
 };
 
-const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
-
 const upload = async ({ path, app, file }) => {
   const response = await fetch(`${site}/api/media?${new URLSearchParams({ app, name: file })}`, {
     method: 'POST',
@@ -133,27 +139,27 @@ const upload = async ({ path, app, file }) => {
   return result.url;
 };
 
-const main = async (args) => {
-  const replace = args.includes('--replace');
-  const check = args.includes('--check');
-  const names = args.filter((argument) => !['--replace', '--check'].includes(argument));
+const main = async ({ replace, check }) => {
   if (!names.length) throw new Error('Name the pictures or a folder in public/assets/uploads/');
   const files = new Map((await Promise.all(names.map(listFiles))).flat());
   const pagesFolder = join(source, 'content/docs');
   const pages = await readSource(pagesFolder, /\.mdx?$/);
   const before = new Map(pages);
 
+  // The checkout may name a main picture that this script's own appVisuals does not have, such as a new app's.
+  const visuals = (await readFile(join(source, 'data/appVisuals.mjs'), 'utf8')).split('\n');
+  const isHero = ({ folder, file }) => folder && visuals.some((line) => line.includes(folder) && new RegExp(`hero: *['"]${escape(file)}['"]`).test(line));
+
   const pictures = [];
   for (const picture of files.values()) {
-    const plan = picture.skip ? picture : planPicture(pages, picture, replace);
+    const plan = picture.skip ? picture : isHero(picture) ? { skip: heroReason } : planPicture(pages, picture, replace);
     if (plan.skip) console.log(`${picture.file} stays: ${plan.skip}`);
     else if (plan.earlier && pictures.some(({ earlier }) => earlier === plan.earlier)) throw new Error(`${picture.file} and another picture would replace ${plan.earlier}`);
     else pictures.push({ ...picture, ...plan });
   }
   if (!pictures.length) return;
   if (check) {
-    const paths = pictures.map(({ path }) => quote(relative(root, path)));
-    throw new Error(`${pictures.length} pictures are not uploaded. Someone with write access to the wiki follows "Pictures in a pull request" in README.md and runs:\n\n  npm run media -- ${[...(replace ? ['--replace'] : []), ...paths].join(' ')}\n`);
+    throw new Error(`${pictures.length} pictures are not uploaded:\n${pictures.map(({ path }) => `  ${relative(root, path)}`).join('\n')}`);
   }
 
   // Every upload finishes before a page changes, so a failed upload leaves the pages alone.
@@ -172,7 +178,7 @@ const main = async (args) => {
 };
 
 if (process.argv[1] && basename(process.argv[1]) === 'media.mjs') {
-  await main(process.argv.slice(2)).catch((error) => {
+  await main(options).catch((error) => {
     console.error(`error: ${error.message}`);
     process.exitCode = 1;
   });
