@@ -37,11 +37,39 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}
 
-  upload:
-    name: Upload pictures
+  access:
+    name: Check the commenter
     if: >-
       github.event_name == 'issue_comment' && github.event.issue.pull_request &&
       github.event.issue.state == 'open' && startsWith(github.event.comment.body, '/upload-pictures')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      allowed: ${{ steps.access.outputs.allowed }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@v2.24.1
+        with:
+          egress-policy: audit
+      - id: access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.comment.body }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+        run: |
+          [[ "$BODY" =~ ^/upload-pictures[[:space:]]*$ ]] || exit 0
+          access=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENTER/permission" --jq .permission)
+          case "$access" in
+            admin | write) echo "allowed=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::notice::Uploading needs write access to this repository" ;;
+          esac
+
+  upload:
+    name: Upload pictures
+    needs: access
+    if: needs.access.outputs.allowed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -59,15 +87,6 @@ jobs:
         uses: step-security/harden-runner@v2.24.1
         with:
           egress-policy: audit
-      - name: Check that the commenter has write access
-        env:
-          COMMENTER: ${{ github.event.comment.user.login }}
-        run: |
-          access=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENTER/permission" --jq .permission)
-          case "$access" in
-            admin | write) ;;
-            *) echo "::error::Uploading needs write access to this repository"; exit 1 ;;
-          esac
       # The default branch, never the pull request's: see scripts/pr-pictures.sh.
       - uses: actions/checkout@v7.0.1
         with:

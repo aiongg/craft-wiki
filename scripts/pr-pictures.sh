@@ -16,29 +16,58 @@ pull=$(gh api "repos/$repo/pulls/$number")
 field() { jq -r "$1" <<< "$pull"; }
 say() { gh pr comment "$number" --repo "$repo" --body "$1"; }
 sha=$(field .head.sha)
+head=$(field '.head.repo.full_name // ""')
+branch=$(field .head.ref)
+
+# File names in the log come from the pull request, so workflow commands are off while media.mjs prints them.
+move() {
+  local token status=0
+  token=$(uuidgen)
+  echo "::stop-commands::$token"
+  node "$scripts/media.mjs" --root "$work" --replace "$@" "${pictures[@]/#/$work/}" || status=$?
+  echo "::$token::"
+  return "$status"
+}
+
+# Nothing is uploaded when the result cannot be committed.
+if [ "$mode" = upload ]; then
+  if [ "$head" = "$repo" ]; then
+    if [ "$branch" = "$(field .base.repo.default_branch)" ]; then
+      say "This pull request's branch is \`$branch\` itself, so its pictures were not moved."
+      exit 0
+    fi
+  elif [ "$(field .maintainer_can_modify)" != true ]; then
+    say "The pictures were not moved, because maintainers cannot commit to this pull request's branch. Its author can turn on **Allow edits by maintainers** in the sidebar; then comment \`/upload-pictures\` again. GitHub offers this only for forks owned by a person, not by an organization."
+    exit 0
+  fi
+fi
 
 files=$(gh api --paginate "repos/$repo/pulls/$number/files?per_page=100" \
   --jq '.[] | select(.status != "removed") | .filename | select(startswith("public/assets/uploads/"))')
 pictures=()
 [ -z "$files" ] || mapfile -t pictures <<< "$files"
 
-# Symbolic links become plain files, so that no path leads out of the folder.
+# Symbolic links become plain files, so that no path leads out of the folder. The attributes override the
+# pull request's .gitattributes, which could otherwise start a filter such as Git LFS.
 work=$(mktemp -d)
 cd "$work"
 git init --quiet
 git config core.symlinks false
+git config core.hooksPath /dev/null
+echo '* -filter -text -eol -ident -working-tree-encoding' > .git/info/attributes
 git remote add origin "https://github.com/$repo"
 git fetch --quiet --depth 1 origin "$sha"
 git checkout --quiet FETCH_HEAD
 
 if [ "$mode" = check ]; then
   [ ${#pictures[@]} -gt 0 ] || exit 0
-  node "$scripts/media.mjs" --root "$work" --check --replace "${pictures[@]/#/$work/}" && exit 0
-  echo "::error::This pull request has pictures to upload. When it is ready to merge, someone with write access comments /upload-pictures on it."
-  exit 1
+  status=0
+  move --check || status=$?
+  [ "$status" -ne 2 ] || echo "::error::This pull request has pictures to upload. When it is ready to merge, someone with write access comments /upload-pictures on it."
+  exit "$status"
 fi
 
-[ ${#pictures[@]} -eq 0 ] || node "$scripts/media.mjs" --root "$work" --replace "${pictures[@]/#/$work/}"
+[ ${#pictures[@]} -eq 0 ] || move
 
 # Pages that the pull request does not have may show a picture that is already on the base branch. It goes
 # back to the version the pull request started from instead of being removed, so the pull request no longer
@@ -61,15 +90,5 @@ git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 git commit --quiet --message 'Move pictures to media.craft.wiki'
 gh auth setup-git
 
-# A workflow may commit to a fork only while its owner allows edits by maintainers.
-if [ "$(field .head.repo.full_name)" = "$repo" ] || [ "$(field .maintainer_can_modify)" = true ]; then
-  git push --quiet "https://github.com/$(field .head.repo.full_name)" "HEAD:refs/heads/$(field .head.ref)"
-  say "The pictures are uploaded and the pages link to them. Use a squash merge, so that the files stay out of the history of \`$(field .base.ref)\`. [Log]($RUN_URL)"
-else
-  branch=pictures-$number
-  git push --quiet --force origin "HEAD:refs/heads/$branch"
-  url=$(gh pr list --repo "$repo" --head "$branch" --state open --json url --jq '.[0].url // ""')
-  [ -n "$url" ] || url=$(gh pr create --repo "$repo" --base "$(field .base.ref)" --head "$branch" --title "$(field .title)" \
-    --body "The commits of #$number, with its pictures uploaded. Use a squash merge, so that the files stay out of the history of \`$(field .base.ref)\`.")
-  say "The pictures are uploaded. This branch does not accept commits from maintainers, so the result is in $url. Merge that one with a squash merge and close this one. [Log]($RUN_URL)"
-fi
+git push --quiet "https://github.com/$head" "HEAD:refs/heads/$branch"
+say "The pictures are uploaded and the pages link to them. Use a squash merge, so that the files stay out of the history of \`$(field .base.ref)\`. [Log]($RUN_URL)"

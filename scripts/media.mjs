@@ -9,8 +9,8 @@
 //
 //   npm run media -- --replace public/assets/uploads/photocraft/layers.webp
 //
-// A picture that no page shows stays where it is. --check uploads and changes nothing, and fails when
-// there are pictures to upload. --root <folder> works on another checkout of the wiki without running its code.
+// A picture that no page shows stays where it is. --check uploads and changes nothing, and exits
+// with 2 when there are pictures to upload. --root <folder> works on another checkout of the wiki without running its code.
 // The token comes from CRAFT_WIKI_TOKEN, from GitHub Actions in a workflow with `id-token: write`, or from
 // `gh auth token`. Its owner needs write access to the repository.
 import { execFileSync } from 'node:child_process';
@@ -147,8 +147,8 @@ const main = async ({ replace, check }) => {
   const before = new Map(pages);
 
   // The checkout may name a main picture that this script's own appVisuals does not have, such as a new app's.
-  const visuals = (await readFile(join(source, 'data/appVisuals.mjs'), 'utf8')).split('\n');
-  const isHero = ({ folder, file }) => folder && visuals.some((line) => line.includes(folder) && new RegExp(`hero: *['"]${escape(file)}['"]`).test(line));
+  const visuals = await readFile(join(source, 'data/appVisuals.mjs'), 'utf8').catch(() => '');
+  const isHero = ({ folder, file }) => folder && new RegExp(`(?<![\\w-])${escape(folder)}['"]?\\s*:\\s*\\{[^}]*\\bhero\\s*:\\s*['"]${escape(file)}['"]`).test(visuals);
 
   const pictures = [];
   for (const picture of files.values()) {
@@ -159,7 +159,9 @@ const main = async ({ replace, check }) => {
   }
   if (!pictures.length) return;
   if (check) {
-    throw new Error(`${pictures.length} pictures are not uploaded:\n${pictures.map(({ path }) => `  ${relative(root, path)}`).join('\n')}`);
+    process.exitCode = 2;
+    console.log(`${pictures.length} pictures are not uploaded:\n${pictures.map(({ path }) => `  ${relative(root, path)}`).join('\n')}`);
+    return;
   }
 
   // Every upload finishes before a page changes, so a failed upload leaves the pages alone.

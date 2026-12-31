@@ -96,7 +96,7 @@ test('in a workflow the command works on another checkout: --check lists its pic
   t.after(() => Promise.all([rm(root, { recursive: true }), server.close()]));
   const uploads = 'public/assets/uploads/photocraft';
   const text = `![x](${base}Layers.webp)`;
-  const files = { [`src/content/docs/${page}`]: text, [`${uploads}/Layers.webp`]: 'x', [`${uploads}/deep/a.webp`]: 'x', [`${uploads}/$(id)'s.webp`]: 'x', 'public/assets/uploads/newcraft/main.webp': 'x', 'src/content/docs/apps/newcraft/a.md': '![x](/assets/uploads/newcraft/main.webp)', 'src/data/appVisuals.mjs': "throw new Error('run');\n  newcraft: { hero: 'main.webp' }," };
+  const files = { [`src/content/docs/${page}`]: text, [`${uploads}/Layers.webp`]: 'x', [`${uploads}/deep/a.webp`]: 'x', [`${uploads}/$(id)'s.webp`]: 'x', 'public/assets/uploads/newcraft/main.webp': 'x', 'src/content/docs/apps/newcraft/a.md': '![x](/assets/uploads/newcraft/main.webp)', 'src/data/appVisuals.mjs': "throw new Error('run');\n  oldcraft: { hero: 'Layers.webp' },\n  newcraft: {\n    name: 'New',\n    hero: 'main.webp',\n  }," };
   for (const [file, content] of Object.entries(files)) {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await writeFile(join(root, file), content);
@@ -109,8 +109,8 @@ test('in a workflow the command works on another checkout: --check lists its pic
     new Promise((resolve) => execFile('node', [script, '--root', root, ...options, ...pictures], { env }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
 
   const checked = await command('--check', '--replace');
-  assert.equal(checked.code, 1);
-  assert.match(checked.stderr, /1 pictures are not uploaded:\n  public\/assets\/uploads\/photocraft\/Layers\.webp\n$/);
+  assert.equal(checked.code, 2);
+  assert.match(checked.stdout, /1 pictures are not uploaded:\n  public\/assets\/uploads\/photocraft\/Layers\.webp\n$/);
   assert.match(checked.stdout, /main\.webp stays: it is the app's main picture/);
   assert.match(checked.stdout, /a\.webp stays: it is not directly in/);
   assert.deepEqual(seen, []);

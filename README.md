@@ -108,7 +108,7 @@ The pictures stay in the pull request while you work on it, and the check **Pict
 
 If someone pushes more pictures afterwards, comment again. Pull the workflow's commit before you push.
 
-- When a fork does not allow edits by maintainers, the workflow opens a new pull request with the result and links it.
+- The author of a pull request from a fork has to leave **Allow edits by maintainers** on. GitHub offers it only for forks owned by a person. Without it, the workflow uploads nothing and says so in a comment.
 - If an upload fails, for example because a file is over 10 MB, the pull request does not change.
 - The log lists each picture that has to stay, with the reason.
 - A picture that was already on `main` when the branch started goes back to that version instead of being removed, because other pages may show it.
