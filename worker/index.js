@@ -1,10 +1,14 @@
-// Serves the static wiki and adds two things under /api/:
+import { storePicture } from './media.js';
+
+// Serves the static wiki and adds three things under /api/:
 //   /api/auth             Discord sign-in for the editor. A member of the guild
 //                         who holds the editor role gets a short session.
 //   /api/github/...       The editor's GitHub API. Sessions use the GitHub App
 //                         installation token (or legacy server GITHUB_TOKEN),
 //                         limited to wiki content. GitHub tokens from contributors
 //                         pass straight through.
+//   /api/media            Picture uploads to the media bucket, for the same sessions
+//                         and for GitHub tokens with write access to the repository.
 
 const SESSION_PREFIX = 'cw1.';
 const SESSION_SECONDS = 8 * 60 * 60;
@@ -444,12 +448,39 @@ const proxyGithub = async (request, url, env) => {
   return forward(request, target, serverToken);
 };
 
+// Names the person behind a session or a GitHub token that may write to the repository, or null.
+const findUploader = async (token, env) => {
+  if (token.startsWith(SESSION_PREFIX)) {
+    const session = await readSession(token, env.SESSION_SECRET);
+    return session && `discord:${session.sub}`;
+  }
+  const github = (path) =>
+    fetch(`https://api.github.com${path}`, {
+      headers: { Authorization: `token ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'craft-wiki-editor' },
+    }).then((response) => (response.ok ? response.json() : null));
+  const repo = await github(`/repos/${REPO}`);
+  if (!repo?.permissions?.push) return null;
+  return `github:${(await github('/user'))?.login ?? 'unknown'}`;
+};
+
+const uploadPicture = async (request, url, env) => {
+  if (request.method !== 'POST') return json({ message: 'Method not allowed' }, 405);
+  if (!env.MEDIA) return json({ message: 'Picture uploads are not configured' }, 503);
+  const token = request.headers.get('Authorization')?.replace(/^(token|bearer)\s+/i, '');
+  if (!token) return json({ message: 'Sign in to upload pictures' }, 401);
+  const uploader = await findUploader(token, env);
+  if (!uploader) return json({ message: 'Your sign-in has expired or cannot upload pictures' }, 403);
+  const { status, body } = await storePicture(request, url, env, uploader);
+  return json(body, status);
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/api/auth') return startSignIn(url, env);
     if (url.pathname === '/api/auth/callback') return finishSignIn(request, url, env);
     if (url.pathname.startsWith('/api/github/')) return proxyGithub(request, url, env);
+    if (url.pathname === '/api/media') return uploadPicture(request, url, env);
     return env.ASSETS.fetch(request);
   },
 };

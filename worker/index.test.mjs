@@ -197,3 +197,58 @@ test('GitHub App JWT generation and installation token caching', async (t) => {
   ]);
   resetTokenCache();
 });
+
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const mediaEnv = () => {
+  const stored = new Map();
+  const put = async (key, bytes, options) => (stored.has(key) ? null : stored.set(key, { bytes, ...options }));
+  return { ...env, MEDIA: { put }, MEDIA_URL: 'https://media.craft.wiki', stored };
+};
+const post = (query, token, body = png) =>
+  new Request(`https://craft.wiki/api/media?${query}`, { method: 'POST', headers: token ? { Authorization: `token ${token}` } : {}, body });
+
+test('a session uploads a picture and gets the same address for the same content', async () => {
+  const media = mediaEnv();
+  const token = await createSession(session, 'secret');
+  const send = async (body) => (await worker.fetch(post('app=photocraft&name=Layers%20Panel.PNG', token, body), media)).json();
+  const first = await send(png);
+  assert.match(first.url, /^https:\/\/media\.craft\.wiki\/photocraft\/layers-panel-[0-9a-f]{12}\.png$/);
+  assert.equal(first.markdown, `![layers panel](${first.url})`);
+  assert.equal((await send(png)).url, first.url);
+  assert.notEqual((await send(new Uint8Array([...png, 4]))).url, first.url);
+  assert.equal(media.stored.size, 2);
+  const [{ httpMetadata, customMetadata }] = media.stored.values();
+  assert.equal(httpMetadata.contentType, 'image/png');
+  assert.equal(customMetadata.uploader, 'discord:42');
+});
+
+test('uploads are refused without a right, a bucket or a picture', async () => {
+  const media = mediaEnv();
+  const token = await createSession(session, 'secret');
+  const expired = await createSession(session, 'secret', 0);
+  const good = 'app=photocraft&name=a.png';
+  const bytes = (text) => new TextEncoder().encode(text);
+  const cases = [
+    [post(good), media, 401],
+    [post(good, expired), media, 403],
+    [post(good, token), env, 503],
+    [new Request('https://craft.wiki/api/media'), media, 405],
+    [post('app=../x&name=a.png', token), media, 400],
+    [post('name=a.png', token), media, 400],
+    [post(good, token, bytes('<svg xmlns="http://www.w3.org/2000/svg"/>')), media, 415],
+    [post(good, token, bytes('')), media, 415],
+    [post(good, token, new Uint8Array(10 * 1024 * 1024 + 1)), media, 413],
+  ];
+  for (const [upload, target, status] of cases) assert.equal((await worker.fetch(upload, target)).status, status, `${upload.url} ${status}`);
+  assert.equal(media.stored.size, 0);
+});
+
+test('a GitHub token uploads only with write access to the wiki', async (t) => {
+  const replies = { '/repos/storytold/craft-wiki': { permissions: { push: true } }, '/user': { login: 'ada' } };
+  t.mock.method(globalThis, 'fetch', async (url) => Response.json(replies[new URL(url).pathname]));
+  const media = mediaEnv();
+  assert.equal((await worker.fetch(post('app=photocraft&name=a.png', 'ghp_x'), media)).status, 200);
+  assert.equal([...media.stored.values()][0].customMetadata.uploader, 'github:ada');
+  replies['/repos/storytold/craft-wiki'] = { permissions: { push: false } };
+  assert.equal((await worker.fetch(post('app=photocraft&name=b.png', 'ghp_x'), media)).status, 403);
+});
